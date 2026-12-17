@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Gallery</title>
+<style>
+  :root { color-scheme: dark; --bg: #1c1c1e; --panel: #2a2a2d; --text: #e8e8ea; --dim: #8e8e93; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  #login { min-height: 100vh; display: grid; place-items: center; }
+  #login form { display: flex; flex-direction: column; gap: 10px; width: min(320px, 90vw); }
+  input { font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: var(--panel); color: var(--text); }
+  button { font: inherit; padding: 10px; border-radius: 8px; border: 0; background: #e8e8ea; color: #111; cursor: pointer; }
+  #msg { color: #ff8a80; min-height: 1.4em; }
+  main { padding: 24px 32px 64px; }
+  h2 { font-size: 13px; font-weight: 500; color: var(--dim); margin: 36px 0 12px; letter-spacing: .02em; }
+  h2 span { color: #5c5c60; margin-left: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .grid img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--panel); border-radius: 6px; cursor: zoom-in; display: block; }
+  #viewer { position: fixed; inset: 0; background: rgba(10,10,11,.97); display: flex; flex-direction: column; }
+  #viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; padding: 24px 24px 0; }
+  #viewer p { margin: 0; padding: 12px 24px 18px; color: var(--dim); font-size: 13px; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="login">
+  <form>
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password" autofocus>
+    <button>Open</button>
+    <div id="msg"></div>
+  </form>
+</div>
+<main hidden></main>
+<div id="viewer" hidden><img alt=""><p></p></div>
+<script>
+const $ = s => document.querySelector(s);
+let key, all = [], current = -1;
+
+async function deriveKey(password) {
+  const { salt, iterations } = await (await fetch('salt.json')).json();
+  const bytes = new Uint8Array(salt.match(/../g).map(h => parseInt(h, 16)));
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes, iterations },
+    base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+
+async function decrypt(url) {
+  const buf = await (await fetch(url)).arrayBuffer();
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+}
+
+const urls = new Map();
+async function imageUrl(file) {
+  if (!urls.has(file)) urls.set(file, decrypt(file).then(b => URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }))));
+  return urls.get(file);
+}
+
+async function open(password) {
+  key = await deriveKey(password);
+  const manifest = JSON.parse(new TextDecoder().decode(await decrypt('manifest.bin')));
+  sessionStorage.setItem('pw', password);
+  render(manifest);
+}
+
+function render(manifest) {
+  const main = $('main');
+  const seen = new IntersectionObserver(entries => entries.forEach(e => {
+    if (!e.isIntersecting) return;
+    seen.unobserve(e.target);
+    imageUrl(e.target.dataset.thumb).then(u => e.target.src = u);
+  }), { rootMargin: '600px' });
+  for (const group of manifest) {
+    const h = document.createElement('h2');
+    h.textContent = group.folder;
+    h.insertAdjacentHTML('beforeend', `<span>${group.items.length}</span>`);
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    for (const item of group.items) {
+      const i = all.push(item) - 1;
+      const img = document.createElement('img');
+      img.dataset.thumb = item.thumb;
+      img.alt = item.path;
+      img.onclick = () => show(i);
+      seen.observe(img);
+      grid.append(img);
+    }
+    main.append(h, grid);
+  }
+  $('#login').hidden = true;
+  main.hidden = false;
+}
+
+async function show(i) {
+  current = (i + all.length) % all.length;
+  const item = all[current];
+  $('#viewer p').textContent = item.path;
+  $('#viewer').hidden = false;
+  const url = await imageUrl(item.file);
+  if (all[current] === item) $('#viewer img').src = url;
+}
+
+$('#viewer').onclick = () => { $('#viewer').hidden = true; current = -1; };
+document.onkeydown = e => {
+  if (current < 0) return;
+  if (e.key === 'Escape') $('#viewer').onclick();
+  if (e.key === 'ArrowRight') show(current + 1);
+  if (e.key === 'ArrowLeft') show(current - 1);
+};
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  $('#msg').textContent = 'Opening…';
+  try { await open($('#pw').value); }
+  catch { $('#msg').textContent = 'Wrong password.'; }
+};
+
+const saved = sessionStorage.getItem('pw');
+if (saved) open(saved).catch(() => sessionStorage.removeItem('pw'));
+</script>
+</body>
+</html>
