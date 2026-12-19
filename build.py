@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 SRC = Path.home() / "Code/personal-brand"
 ROOTS = ["directions", ".claude/skills/brand-image-gen/proof"]
-PINNED = ["directions/shortlist", "directions/themes-2"]
+PINNED = ["directions/shortlist/posters", "directions/shortlist"]
 PASSWORD = (Path.home() / ".config/personal-brand/gallery-password").read_text().strip()
 OUT = Path(__file__).parent
 ITERATIONS = 310_000
